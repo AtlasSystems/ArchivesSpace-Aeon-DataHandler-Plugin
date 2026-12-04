@@ -8,7 +8,7 @@ class AeonMappingController < ApplicationController
   # and the action gating consistent.
   set_access_control "administer_system" => %i[
     index show_rule create_rule update_rule delete_rule reset_rule
-    reorder_rules import export preview predefined_extractors
+    reorder_rules import export preview preview_search predefined_extractors
     show_global_rule create_global_rule update_global_rule delete_global_rule
     reorder_global_rules global_preview global_export global_import
     create_consumer update_consumer delete_consumer
@@ -225,12 +225,48 @@ class AeonMappingController < ApplicationController
       # is already a JSON string from the backend; pass it through as-is using
       # render plain: with the JSON content_type. (render json: would double-
       # encode the body string, leaving the client with a JSON-encoded string
-      # rather than the {raw_json, extracted_values, mapped_output, instances} object.)
+      # rather than the {raw_json, extracted_values, mapped_output, rules} object.)
       response = JSONModel::HTTP.post_json(
         URI("#{JSONModel::HTTP.backend_url}/repositories/#{repo_id}/aeon/mapping_preview"),
         body.to_json
       )
       render plain: response.body, content_type: "application/json", status: response.code
+    rescue => e
+      render json: { error: e.message }, status: 500
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Record search for the Live Preview's Browse dialog (AJAX proxy)
+  #
+  # ArchivesSpace's own staff search (/search) covers only the repository
+  # selected in the staff interface's repository menu, which can differ from
+  # the repository chosen on this page. Search the chosen repository instead,
+  # or every repository for the defaults scope, whose preview accepts a record
+  # from any repository. Returns the backend's search response as-is.
+  # ---------------------------------------------------------------------------
+  # The record types Browse searches for each rule tab. The Instance / Container
+  # tab previews the instances of an archival object, a resource, or an
+  # accession (the backend's AeonMapperBase::INSTANCE_PREVIEW_RECORD_TYPES).
+  PREVIEW_SEARCH_TYPES = {
+    "archival_object" => %w[archival_object],
+    "resource"        => %w[resource],
+    "accession"       => %w[accession],
+    "digital_object"  => %w[digital_object],
+    "instance"        => %w[archival_object resource accession]
+  }.freeze
+
+  def preview_search
+    record_type  = params[:record_type].to_s
+    search_types = PREVIEW_SEARCH_TYPES[record_type]
+    unless search_types
+      render json: { error: "Unsupported record_type: #{record_type}" }, status: 400
+      return
+    end
+
+    path = params[:repo_id].present? ? "/repositories/#{params[:repo_id].to_i}/search" : "/search"
+    begin
+      render json: JSONModel::HTTP.get_json(path, "q" => params[:q].to_s, "type[]" => search_types, "page" => 1)
     rescue => e
       render json: { error: e.message }, status: 500
     end

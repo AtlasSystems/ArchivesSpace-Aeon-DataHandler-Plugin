@@ -21,8 +21,8 @@ require_relative "../spec_helper"
 #   - Export/import data transformation
 #   - Permission level semantics (documented, not enforced here)
 #
-# Full endpoint integration tests require a live AS environment and are
-# deferred to the live-verification phase (see MIGRATION.md / plan 003).
+# Full endpoint integration tests require a live AS environment, so they are
+# not part of this suite.
 # ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
@@ -306,7 +306,7 @@ RSpec.describe "AeonMappingRules — model-layer logic" do
       expect(result).not_to have_key("ShouldBeSkipped")
     end
 
-    it "handles concat transformation with in-flight rules" do
+    it "handles concat transformation" do
       rules = [
         {
           aeon_field_name:     "CombinedField",
@@ -324,7 +324,7 @@ RSpec.describe "AeonMappingRules — model-layer logic" do
       expect(result["CombinedField"]).to eq("Smith Papers — SPEC")
     end
 
-    it "handles template transformation with in-flight rules" do
+    it "handles template transformation" do
       rules = [
         {
           aeon_field_name:     "Description",
@@ -342,7 +342,7 @@ RSpec.describe "AeonMappingRules — model-layer logic" do
       expect(result["Description"]).to eq("collection: Smith Papers")
     end
 
-    it "handles extract transformation with in-flight rules" do
+    it "handles extract transformation" do
       json = base_json.merge("display_string" => "Box 7, Folder 2")
       rules = [
         {
@@ -358,7 +358,7 @@ RSpec.describe "AeonMappingRules — model-layer logic" do
       expect(result["BoxNum"]).to eq("7")
     end
 
-    it "handles conditional transformation with in-flight rules" do
+    it "handles conditional transformation" do
       rules = [
         {
           aeon_field_name:     "BestTitle",
@@ -377,7 +377,7 @@ RSpec.describe "AeonMappingRules — model-layer logic" do
       expect(result["BestTitle"]).to eq("Smith Papers")
     end
 
-    it "handles JSONPath sources with in-flight rules" do
+    it "handles JSONPath sources" do
       rules = [
         {
           aeon_field_name:     "RepoCode",
@@ -444,10 +444,10 @@ RSpec.describe "AeonMappingRules — model-layer logic" do
                                   ])
       AeonMappingEngine.reset_cache!
 
-      # evaluate_rules with in-flight rules completely ignores the DB stub
+      # evaluate_rules uses only the rules passed in and ignores the DB stub
       rules = [
         {
-          aeon_field_name:     "InFlightField",
+          aeon_field_name:     "PassedInField",
           transformation_type: "simple",
           options:             {},
           enabled:             true,
@@ -456,7 +456,7 @@ RSpec.describe "AeonMappingRules — model-layer logic" do
         }
       ]
       result = AeonMappingEngine.evaluate_rules(rules, base_json, "archival_object")
-      expect(result).to     have_key("InFlightField")
+      expect(result).to     have_key("PassedInField")
       expect(result).not_to have_key("DBField")
     end
 
@@ -554,7 +554,7 @@ RSpec.describe "AeonMappingRules — model-layer logic" do
       expect(write_endpoints).not_to be_empty
     end
 
-    it "global endpoints require :administer_system (plan 004 — documented contract)" do
+    it "global endpoints require :administer_system (documented contract)" do
       global_endpoints = [
         "GET  /aeon/global_mapping_rules",
         "GET  /aeon/global_mapping_rules/:id",
@@ -571,7 +571,7 @@ RSpec.describe "AeonMappingRules — model-layer logic" do
   end
 
   # =========================================================================
-  # Plan 004 — Global defaults scope tests
+  # Global defaults scope tests
   # =========================================================================
 
   # ---------------------------------------------------------------------------
@@ -734,7 +734,7 @@ RSpec.describe "AeonMappingRules — model-layer logic" do
       expect { AeonMappingEngine.rules_for(nil, 2,   "archival_object") }.not_to raise_error
     end
 
-    it "evaluate_rules with in-flight rules from global context returns correct output" do
+    it "evaluate_rules from global context returns correct output" do
       rules = [
         {
           aeon_field_name:     "GlobalPreview",
@@ -947,7 +947,7 @@ RSpec.describe "AeonMappingRules — model-layer logic" do
   # Global endpoint permissions (documented contract — Step 2 plan notes)
   # ---------------------------------------------------------------------------
 
-  describe "global CRUD endpoint permission contract (plan 004)" do
+  describe "global CRUD endpoint permission contract" do
     it "all global write/read endpoints gate on administer_system" do
       # administer_system is ArchivesSpace's superuser permission — the same
       # one the per-repo write endpoints use. For global scope this is correct

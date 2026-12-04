@@ -43,6 +43,9 @@ ArchivesSpace::Application.routes.draw do
 
     # Preview (POST — auto-resource doesn't conflict)
     match "/plugins/aeon_mapping/preview" => "aeon_mapping#preview", :via => [:post]
+    # The Browse dialog's record search. A GET, so it needs the extra path
+    # segment — a bare /plugins/aeon_mapping/<word> GET hits the /:id trap.
+    match "/plugins/aeon_mapping/preview/search" => "aeon_mapping#preview_search", :via => [:get]
 
     # Import (POST — no auto-resource conflict)
     match "/plugins/aeon_mapping/import" => "aeon_mapping#import", :via => [:post]

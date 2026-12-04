@@ -102,7 +102,7 @@ class AeonMappingEngine
 
   # One-shot evaluation: accepts an in-memory array of materialized rule hashes
   # (same shape as materialize_rule produces) and evaluates them against json.
-  # Bypasses DB and cache entirely. Used by the preview endpoint for in-flight edits.
+  # Bypasses DB and cache entirely. The staff UI preview uses it for each instance's trace.
   #
   # rules_array: Array of hashes with keys:
   #   :aeon_field_name, :transformation_type, :options, :enabled, :sort_order, :sources

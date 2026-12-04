@@ -259,6 +259,10 @@ en:
         preview_updated: "Preview updated."
         preview_empty_value: "(empty)"
         preview_rule_excluded_empty: "Rule excluded (empty result)"
+        preview_no_instances: "This record has no instances, so the Instance / Container rules have nothing to map."
+        preview_instance_heading: "Instance %{number} of %{count}"
+        preview_instance_kind_container: "Container"
+        preview_instance_kind_digital_object: "Digital Object"
         empty_output: "(no values mapped)"
         copy_path: "Copy JSONPath"
         jsonpath_copied: "JSONPath copied to clipboard."
@@ -280,7 +284,6 @@ en:
       help:
         what_is_jsonpath: "What is JSONPath?"
         jsonpath_explainer: "JSONPath is a query language for JSON. Use it to select any field from the raw record. Examples: $.title extracts the top-level 'title' field; $.linked_agents[0]._resolved.names[0].sort_name extracts the sort name of the first linked agent."
-        migration_link: "Migrating from AppConfig field_overrides? See MIGRATION.md."
         global_rule_note: "This is an application default rule. Saving creates a repository-specific override. The default itself is unchanged. The Aeon field name is locked. To retarget this mapping for this repository only: add a new rule with the new Aeon field, then switch this rule off here. The switch-off becomes a repository override, and the default stays enabled for other repositories."
         repo_rule_note: "This is a repository-specific override. Click Reset to revert to the application default."
         global_scope_note: "You are editing the application defaults (All repositories). Rules you add or edit here apply to every repository unless overridden at the repository level."

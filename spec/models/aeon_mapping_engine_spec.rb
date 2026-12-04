@@ -484,14 +484,14 @@ RSpec.describe AeonMappingEngine do
   end
 
   # -------------------------------------------------------------------------
-  # .evaluate_rules — one-shot in-flight preview path
+  # .evaluate_rules — one-shot evaluation of rules passed in
   # -------------------------------------------------------------------------
 
   describe ".evaluate_rules" do
     # Helper: a minimal materialized rule hash (same shape as materialize_rule)
     # opts keys: :aeon_field_name (required), :transformation_type, :options,
     #            :enabled, :sort_order, :sources
-    def in_flight_rule(opts)
+    def rule_hash(opts)
       {
         aeon_field_name:     opts.fetch(:aeon_field_name),
         transformation_type: opts.fetch(:transformation_type, "simple"),
@@ -512,7 +512,7 @@ RSpec.describe AeonMappingEngine do
 
     context "basic evaluation" do
       it "returns mapped output for a simple rule" do
-        rules = [in_flight_rule(
+        rules = [rule_hash(
           aeon_field_name: "ItemTitle",
           sources: [predefined_source("title")]
         )]
@@ -521,7 +521,7 @@ RSpec.describe AeonMappingEngine do
       end
 
       it "skips disabled rules" do
-        rules = [in_flight_rule(
+        rules = [rule_hash(
           aeon_field_name: "Disabled",
           enabled:         false,
           sources:         [predefined_source("title")]
@@ -536,7 +536,7 @@ RSpec.describe AeonMappingEngine do
       end
 
       it "omits fields whose source returns nil" do
-        rules = [in_flight_rule(
+        rules = [rule_hash(
           aeon_field_name: "ComponentID",
           sources:         [predefined_source("component_id")]
         )]
@@ -547,7 +547,7 @@ RSpec.describe AeonMappingEngine do
 
     context "max_length option" do
       it "truncates string output longer than max_length and ends it with an ellipsis" do
-        rules = [in_flight_rule(
+        rules = [rule_hash(
           aeon_field_name: "ItemDate",
           options: { "max_length" => 8 },
           sources:         [predefined_source("title")]
@@ -557,7 +557,7 @@ RSpec.describe AeonMappingEngine do
       end
 
       it "cuts without an ellipsis when max_length is too short to hold one" do
-        rules = [in_flight_rule(
+        rules = [rule_hash(
           aeon_field_name: "ItemDate",
           options: { "max_length" => 3 },
           sources:         [predefined_source("title")]
@@ -567,7 +567,7 @@ RSpec.describe AeonMappingEngine do
       end
 
       it "leaves values at or under max_length untouched" do
-        rules = [in_flight_rule(
+        rules = [rule_hash(
           aeon_field_name: "ItemDate",
           options: { "max_length" => 50 },
           sources:         [predefined_source("title")]
@@ -577,7 +577,7 @@ RSpec.describe AeonMappingEngine do
       end
 
       it "ignores max_length for non-string values" do
-        rules = [in_flight_rule(
+        rules = [rule_hash(
           aeon_field_name: "publish",
           options: { "max_length" => 1 },
           sources:         [predefined_source("publish")]
@@ -587,7 +587,7 @@ RSpec.describe AeonMappingEngine do
       end
 
       it "applies max_length to concat output" do
-        rules = [in_flight_rule(
+        rules = [rule_hash(
           aeon_field_name: "Combined",
           transformation_type: "concat",
           options: { "delimiter" => " | ", "max_length" => 10 },
@@ -599,7 +599,7 @@ RSpec.describe AeonMappingEngine do
 
       it "falls back to the stock column length when max_length is blank" do
         long_title = "x" * 500
-        rules = [in_flight_rule(
+        rules = [rule_hash(
           aeon_field_name: "ItemTitle",
           sources:         [predefined_source("title")]
         )]
@@ -610,7 +610,7 @@ RSpec.describe AeonMappingEngine do
 
       it "falls back to the custom-field limit for CustomFields targets" do
         long_title = "x" * 500
-        rules = [in_flight_rule(
+        rules = [rule_hash(
           aeon_field_name: "CustomFields.UseRestrictions",
           sources:         [predefined_source("title")]
         )]
@@ -620,7 +620,7 @@ RSpec.describe AeonMappingEngine do
 
       it "is unlimited when the target has no known stock length" do
         long_title = "x" * 500
-        rules = [in_flight_rule(
+        rules = [rule_hash(
           aeon_field_name: "ItemInfo1",
           sources:         [predefined_source("title")]
         )]
@@ -629,7 +629,7 @@ RSpec.describe AeonMappingEngine do
       end
 
       it "prefers an explicit max_length over the stock fallback" do
-        rules = [in_flight_rule(
+        rules = [rule_hash(
           aeon_field_name: "ItemTitle",
           options: { "max_length" => 10 },
           sources:         [predefined_source("title")]
@@ -645,15 +645,15 @@ RSpec.describe AeonMappingEngine do
         seed_default_rules_from_yaml!
         db_result = AeonMappingEngine.build_aeon_fields(base_json, nil, nil, "archival_object")
 
-        # In-flight rules map the same record differently
-        rules = [in_flight_rule(
+        # Rules passed in map the same record differently
+        rules = [rule_hash(
           aeon_field_name: "AltTitle",
           sources:         [predefined_source("repo_code")]
         )]
-        in_flight_result = AeonMappingEngine.evaluate_rules(rules, base_json)
+        passed_in_result = AeonMappingEngine.evaluate_rules(rules, base_json)
 
-        expect(in_flight_result).to     have_key("AltTitle")
-        expect(in_flight_result).not_to have_key("ItemSubtitle")
+        expect(passed_in_result).to     have_key("AltTitle")
+        expect(passed_in_result).not_to have_key("ItemSubtitle")
         # DB result should still have ItemSubtitle
         expect(db_result).to have_key("ItemSubtitle")
       end
@@ -661,7 +661,7 @@ RSpec.describe AeonMappingEngine do
 
     context "all transformation types" do
       it "simple — returns first source value" do
-        rules = [in_flight_rule(
+        rules = [rule_hash(
           aeon_field_name: "F",
           sources:         [predefined_source("level")]
         )]
@@ -669,7 +669,7 @@ RSpec.describe AeonMappingEngine do
       end
 
       it "concat — joins sources with delimiter" do
-        rules = [in_flight_rule(
+        rules = [rule_hash(
           aeon_field_name:     "F",
           transformation_type: "concat",
           options:             { "delimiter" => " / " },
@@ -680,7 +680,7 @@ RSpec.describe AeonMappingEngine do
       end
 
       it "conditional — returns first non-nil source" do
-        rules = [in_flight_rule(
+        rules = [rule_hash(
           aeon_field_name:     "F",
           transformation_type: "conditional",
           sources: [predefined_source("component_id"), predefined_source("title")]
@@ -691,7 +691,7 @@ RSpec.describe AeonMappingEngine do
       end
 
       it "template — substitutes placeholders" do
-        rules = [in_flight_rule(
+        rules = [rule_hash(
           aeon_field_name:     "F",
           transformation_type: "template",
           options:             { "template" => "{t} ({repo})" },
@@ -706,7 +706,7 @@ RSpec.describe AeonMappingEngine do
 
       it "extract — returns first capture group" do
         json = base_json.merge("display_string" => "Box 14, Folder 3")
-        rules = [in_flight_rule(
+        rules = [rule_hash(
           aeon_field_name:     "BoxNum",
           transformation_type: "extract",
           options:             { "pattern" => 'Box (\d+)' },
@@ -719,7 +719,7 @@ RSpec.describe AeonMappingEngine do
 
     context "JSONPath sources" do
       it "evaluates a JSONPath expression against json" do
-        rules = [in_flight_rule(
+        rules = [rule_hash(
           aeon_field_name: "RepoCode",
           sources:         [jsonpath_source("$.repository._resolved.repo_code")]
         )]
@@ -730,7 +730,7 @@ RSpec.describe AeonMappingEngine do
 
     context "optional record_type argument" do
       it "behaves identically whether record_type is supplied or omitted" do
-        rules = [in_flight_rule(
+        rules = [rule_hash(
           aeon_field_name: "ItemTitle",
           sources:         [predefined_source("title")]
         )]

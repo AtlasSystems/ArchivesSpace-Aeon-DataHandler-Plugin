@@ -311,12 +311,66 @@ class ArchivesSpaceService < Sinatra::Base
     { "status" => "reordered" }
   end
 
-  # Preview: evaluate rules (persisted or in-flight) against an ALREADY-RESOLVED
-  # record JSON. Record resolution (ArchivalObject.to_jsonmodel +
-  # resolve_references) must happen in the calling endpoint, because
-  # resolve_references is a Sinatra instance helper and is not available inside
-  # a class method. `json` is the resolved record hash.
-  def self.preview_for(consumer_id, repo_id, record_type, json, in_flight)
+  # A repository's preview loads records from that repository only. Without
+  # this check, a record from another repository fails with a bare
+  # "ArchivalObject not found", which does not say what is wrong.
+  def aeon_preview_same_repository_or_halt(record_repo_id, preview_repo_id)
+    return if record_repo_id == preview_repo_id.to_i
+
+    record_repo = Repository[record_repo_id]
+    name = record_repo ? record_repo.repo_code : record_repo_id.to_s
+    halt json_response({ "error" => "This record is in repository #{name}. To preview it, " \
+                                    "choose that repository on this page." }, 400)
+  end
+
+  # Checks that the URI names a record the rule tab can preview, and returns
+  # the type to load. The decision and its message live in AeonMapperBase,
+  # where specs cover them.
+  def aeon_preview_load_type_or_halt(record_type, uri_type)
+    load_type = AeonMapperBase.preview_load_type(record_type, uri_type)
+    return load_type if load_type
+
+    halt json_response({ "error" => AeonMapperBase.preview_load_type_error(record_type) }, 400)
+  end
+
+  # Loads and resolves the record a preview names, or halts with a message
+  # the page shows. record_type is the rule tab. required_repo_id is set for a
+  # repository's preview, which takes records from that repository only. The
+  # defaults preview is not repository-scoped, so the record always loads in
+  # its own repository's context. RequestContext.open merges into the
+  # existing (user/session) context and restores it afterward.
+  # NB: halt takes the full json_response triple as a single arg — passing
+  # `halt status, json_response(...)` is wrong (json_response returns a Rack
+  # triple, not a body string) and 500s inside Rack.
+  def aeon_preview_record_or_halt(record_type, record_uri, required_repo_id = nil)
+    unless AeonFieldMapping::VALID_RECORD_TYPES.include?(record_type)
+      halt json_response({ "error" => "Unsupported record_type: #{record_type}" }, 400)
+    end
+    parsed = AeonMapperBase.parse_record_uri(record_uri)
+    halt json_response({ "error" => "Invalid record_uri" }, 400) unless parsed
+    aeon_preview_same_repository_or_halt(parsed[:repo_id], required_repo_id) if required_repo_id
+    load_type = aeon_preview_load_type_or_halt(record_type, parsed[:record_type])
+
+    model, resolve_list = case load_type
+                          when "archival_object" then [ArchivalObject, AEON_RESOLVE]
+                          when "resource"        then [Resource,       AEON_RESOLVE]
+                          when "accession"       then [Accession,      AEON_RESOLVE]
+                          when "digital_object"  then [DigitalObject,  AEON_DO_RESOLVE]
+                          end
+    begin
+      RequestContext.open(:repo_id => parsed[:repo_id]) do
+        resolve_references(model.to_jsonmodel(parsed[:id]), resolve_list)
+      end
+    rescue => e
+      halt json_response({ "error" => e.message }, 404)
+    end
+  end
+
+  # Preview: evaluate the saved rules against an ALREADY-RESOLVED record JSON.
+  # The endpoints resolve the record first, through aeon_preview_record_or_halt,
+  # because resolve_references is a Sinatra instance helper and is not
+  # available inside a class method. `json` is the resolved record hash.
+  def self.preview_for(consumer_id, repo_id, record_type, json)
     raw_json_str = JSON.generate(json)
     truncated    = false
     if raw_json_str.bytesize > 100_000
@@ -325,36 +379,19 @@ class ArchivesSpaceService < Sinatra::Base
     end
     raw_output = begin; JSON.parse(raw_json_str); rescue; json; end
 
-    extracted_values = {}
-    if %w[archival_object resource accession digital_object].include?(record_type.to_s)
-      AeonPredefinedExtractors.available(record_type: record_type.to_s).each do |ext|
-        val = AeonPredefinedExtractors.extract(ext[:key], json)
-        extracted_values[ext[:key]] = val unless val.nil?
+    materialized_rules = AeonMappingEngine.rules_for(consumer_id, repo_id, record_type.to_s)
+
+    # The "instance" rules run once per instance of the record, not against
+    # the record itself, so their preview is one trace per instance, each with
+    # its own extracted values and output.
+    instance_preview = record_type.to_s == "instance"
+    extracted_values, mapped_output =
+      if instance_preview
+        [{}, {}]
+      else
+        [AeonPredefinedExtractors.extract_all(record_type.to_s, json),
+         AeonMappingEngine.evaluate_rules(materialized_rules, json, record_type.to_s)]
       end
-    end
-
-    materialized_rules = if in_flight && in_flight.is_a?(Array)
-                           in_flight.map do |rule_data|
-                             {
-                               aeon_field_name:     rule_data["aeon_field_name"].to_s,
-                               transformation_type: rule_data["transformation_type"].to_s,
-                               options:             rule_data["transformation_options"] || {},
-                               enabled:             rule_data.key?("enabled") ? rule_data["enabled"] : true,
-                               sort_order:          (rule_data["sort_order"] || 0).to_i,
-                               sources:             (rule_data["sources"] || []).map do |src|
-                                 {
-                                   source_type:  src["source_type"].to_s,
-                                   source_value: src["source_value"].to_s,
-                                   placeholder:  src["placeholder"]
-                                 }
-                               end
-                             }
-                           end
-                         else
-                           AeonMappingEngine.rules_for(consumer_id, repo_id, record_type.to_s)
-                         end
-
-    mapped_output = AeonMappingEngine.evaluate_rules(materialized_rules, json, record_type.to_s)
 
     rules_for_trace = materialized_rules.map do |r|
       {
@@ -373,24 +410,20 @@ class ArchivesSpaceService < Sinatra::Base
       }
     end
 
-    # Instance preview goes through the same path as the customer endpoints
-    # (location enrichment, DO instances, conditional fallbacks) so the
-    # preview matches real output. Always includes digital-object instances —
-    # the preview should show everything the endpoint *can* return. Uses saved
-    # rules (not in_flight): instance rows are mapped by the "instance" rule
-    # set, not the record-type rules being edited.
-    instances = AeonMapperBase.extract_instances(json, repo_id,
-                                                 include_digital_objects: true,
-                                                 consumer_id: consumer_id)
-
-    {
+    response = {
       "raw_json"         => raw_output,
       "truncated"        => truncated,
       "extracted_values" => extracted_values,
       "mapped_output"    => mapped_output,
-      "instances"        => instances,
       "rules"            => rules_for_trace
     }
+    # instance_previews goes through the same enrichment as the customer
+    # endpoints (location columns, digital-object instances), so the traces
+    # match what the endpoints send.
+    if instance_preview
+      response["instance_traces"] = AeonMapperBase.instance_previews(json, materialized_rules)
+    end
+    response
   end
 
   # Export rules for a consumer + scope. consumer is an AeonConsumer row —
@@ -672,46 +705,9 @@ class ArchivesSpaceService < Sinatra::Base
     consumer_id = aeon_consumer_id_or_halt(body["consumer"])
     record_type = body["record_type"].to_s
     record_uri  = body["record_uri"].to_s
-    in_flight   = body["in_flight_rules"]
 
-    # Validate record_type up front.
-    unless AeonFieldMapping::VALID_RECORD_TYPES.include?(record_type)
-      # NB: halt takes the full json_response triple as a single arg — passing
-      # `halt status, json_response(...)` is wrong (json_response returns a Rack
-      # triple, not a body string) and 500s inside Rack.
-      halt json_response({ "error" => "Unsupported record_type: #{record_type}" }, 400)
-    end
-
-    # Parse repo id + record id out of the record URI:
-    #   /repositories/:repo_id/:type/:id
-    uri_match = record_uri.match(%r{\A/repositories/(\d+)/[a-z_]+/(\d+)\z})
-    halt json_response({ "error" => "Invalid record_uri" }, 400) unless uri_match
-    uri_repo_id = uri_match[1].to_i
-    record_id   = uri_match[2].to_i
-
-    # AS record models are repository-scoped. This endpoint is intentionally
-    # NOT repo-scoped, so we must establish the repo context for the record
-    # being previewed before resolving it. RequestContext.open merges into the
-    # existing (user/session) context and restores it afterward.
-    json = begin
-             RequestContext.open(:repo_id => uri_repo_id) do
-               raw, resolve_list = case record_type
-                                   when "archival_object"
-                                     [ArchivalObject.to_jsonmodel(record_id), AEON_RESOLVE]
-                                   when "resource"
-                                     [Resource.to_jsonmodel(record_id),       AEON_RESOLVE]
-                                   when "accession"
-                                     [Accession.to_jsonmodel(record_id),      AEON_RESOLVE]
-                                   when "digital_object"
-                                     [DigitalObject.to_jsonmodel(record_id),  AEON_DO_RESOLVE]
-                                   end
-               resolve_references(raw, resolve_list)
-             end
-           rescue => e
-             halt json_response({ "error" => e.message }, 404)
-           end
-
-    json_response(self.class.preview_for(consumer_id, nil, record_type, json, in_flight))
+    json = aeon_preview_record_or_halt(record_type, record_uri)
+    json_response(self.class.preview_for(consumer_id, nil, record_type, json))
   end
 
   # ===========================================================================
@@ -1194,7 +1190,7 @@ class ArchivesSpaceService < Sinatra::Base
   # Preview endpoint
   # ---------------------------------------------------------------------------
   Endpoint.post("/repositories/:repo_id/aeon/mapping_preview")
-    .description("Preview Aeon-mapped output for a record, optionally with in-flight rule edits")
+    .description("Preview Aeon-mapped output for a record")
     .params(["repo_id", :repo_id])
     .permissions([:view_repository])
     .returns([200, "(JSON)"]) \
@@ -1204,110 +1200,9 @@ class ArchivesSpaceService < Sinatra::Base
     consumer_id = aeon_consumer_id_or_halt(body["consumer"])
     record_type = body["record_type"].to_s
     record_uri  = body["record_uri"].to_s
-    in_flight   = body["in_flight_rules"]  # optional array of rule hashes
 
-    # Resolve the record
-    json = case record_type
-           when "archival_object"
-             id = record_uri.split("/").last.to_i
-             raw = ArchivalObject.to_jsonmodel(id)
-             resolve_references(raw, AEON_RESOLVE)
-           when "resource"
-             id = record_uri.split("/").last.to_i
-             raw = Resource.to_jsonmodel(id)
-             resolve_references(raw, AEON_RESOLVE)
-           when "accession"
-             id = record_uri.split("/").last.to_i
-             raw = Accession.to_jsonmodel(id)
-             resolve_references(raw, AEON_RESOLVE)
-           when "digital_object"
-             id = record_uri.split("/").last.to_i
-             raw = DigitalObject.to_jsonmodel(id)
-             resolve_references(raw, AEON_DO_RESOLVE)
-           else
-             halt json_response({ "error" => "Unsupported record_type: #{record_type}" }, 400)
-           end
-
-    # Cap raw JSON at 100KB
-    raw_json_str = JSON.generate(json)
-    truncated    = false
-    if raw_json_str.bytesize > 100_000
-      raw_json_str = raw_json_str[0, 100_000]
-      truncated    = true
-    end
-    raw_output = JSON.parse(raw_json_str) rescue json
-
-    # Extracted values — all predefined extractors for non-instance types
-    extracted_values = {}
-    if %w[archival_object resource accession digital_object].include?(record_type)
-      AeonPredefinedExtractors.available(record_type: record_type).each do |ext|
-        val = AeonPredefinedExtractors.extract(ext[:key], json)
-        extracted_values[ext[:key]] = val unless val.nil?
-      end
-    end
-
-    # Materialize the rules used so the trace table can be rendered.
-    # When in_flight is provided, those rules drive the preview; otherwise we
-    # use the persisted rule set for this repo + record_type (the same one
-    # build_aeon_fields would have used).
-    materialized_rules = if in_flight && in_flight.is_a?(Array)
-                           in_flight.map do |rule_data|
-                             {
-                               aeon_field_name:     rule_data["aeon_field_name"].to_s,
-                               transformation_type: rule_data["transformation_type"].to_s,
-                               options:             rule_data["transformation_options"] || {},
-                               enabled:             rule_data.key?("enabled") ? rule_data["enabled"] : true,
-                               sort_order:          (rule_data["sort_order"] || 0).to_i,
-                               sources:             (rule_data["sources"] || []).map do |src|
-                                 {
-                                   source_type:  src["source_type"].to_s,
-                                   source_value: src["source_value"].to_s,
-                                   placeholder:  src["placeholder"]
-                                 }
-                               end
-                             }
-                           end
-                         else
-                           AeonMappingEngine.rules_for(consumer_id, params[:repo_id], record_type)
-                         end
-
-    # Mapped output (passes rules through the same evaluator either way)
-    mapped_output = AeonMappingEngine.evaluate_rules(materialized_rules, json, record_type)
-
-    # Convert symbol keys to string keys for the JSON response
-    rules_for_trace = materialized_rules.map do |r|
-      {
-        "aeon_field_name"     => r[:aeon_field_name],
-        "transformation_type" => r[:transformation_type],
-        "options"             => r[:options] || {},
-        "enabled"             => r[:enabled],
-        "sort_order"          => r[:sort_order],
-        "sources"             => (r[:sources] || []).map do |s|
-          {
-            "source_type"  => s[:source_type],
-            "source_value" => s[:source_value],
-            "placeholder"  => s[:placeholder]
-          }
-        end
-      }
-    end
-
-    # Instance-level preview — same path as the customer endpoints (location
-    # enrichment, DO instances, conditional fallbacks) so the preview matches
-    # real output. Always includes digital-object instances — the preview
-    # should show everything the endpoint *can* return.
-    instances = AeonMapperBase.extract_instances(json, params[:repo_id],
-                                                 include_digital_objects: true,
-                                                 consumer_id: consumer_id)
-
-    json_response({
-      "raw_json"         => raw_output,
-      "truncated"        => truncated,
-      "extracted_values" => extracted_values,
-      "mapped_output"    => mapped_output,
-      "instances"        => instances,
-      "rules"            => rules_for_trace
-    })
+    json = aeon_preview_record_or_halt(record_type, record_uri, params[:repo_id])
+    json_response(self.class.preview_for(consumer_id, params[:repo_id], record_type, json))
   end
 
   # ---------------------------------------------------------------------------
