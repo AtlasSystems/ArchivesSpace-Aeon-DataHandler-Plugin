@@ -275,6 +275,11 @@
   background: #fafbfc;
 }
 
+/* Heading row above each instance's rules on the Instance / Container tab */
+.trace-row-instance th {
+  background: #eef1f4;
+}
+
 .aeon-unused-extractors summary {
   cursor: pointer;
   padding: 0.25rem 0;

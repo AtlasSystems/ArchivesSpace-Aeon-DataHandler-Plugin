@@ -34,13 +34,3 @@ AppConfig[:aeon_data_handler_debug] = false unless AppConfig.has_key?(:aeon_data
 unless AppConfig.has_key?(:aeon_data_handler_subtree_max_rows)
   AppConfig[:aeon_data_handler_subtree_max_rows] = AeonSubtreeInstances::DEFAULT_MAX_ROWS
 end
-
-# Check for deprecated AppConfig field_overrides
-if AppConfig.has_key?(:aeon_data_handler)
-  AppConfig[:aeon_data_handler].each do |repo_code, settings|
-    next unless settings.is_a?(Hash)
-    if settings.key?(:field_overrides)
-      Log.warn("AeonDataHandler: DEPRECATED: AppConfig[:aeon_data_handler]['#{repo_code}'][:field_overrides] is no longer supported. Please migrate to the staff interface. See docs/MIGRATION.md for details.")
-    end
-  end
-end

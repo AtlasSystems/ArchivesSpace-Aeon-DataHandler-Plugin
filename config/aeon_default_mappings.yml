@@ -9,8 +9,7 @@
 # file once, to seed the default rules into the database. After that, the
 # plugin reads only the database, so editing this file on a running install
 # changes nothing. To customize mappings, use the ArchivesSpace staff
-# interface: Plug-ins -> Aeon Mapping. The old AppConfig field_overrides are
-# no longer supported (see docs/MIGRATION.md).
+# interface: Plug-ins -> Aeon Mapping.
 # =============================================================================
 
 # Max lengths for stock Aeon Transactions columns (from aeoncreatetables.sql).

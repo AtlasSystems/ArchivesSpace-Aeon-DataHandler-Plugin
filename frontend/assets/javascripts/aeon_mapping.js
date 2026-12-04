@@ -26,8 +26,19 @@
     return meta ? meta.getAttribute('content') : '';
   }
 
+  // The staff interface can run under a path (for example /staff/) instead
+  // of at the root of its host. ArchivesSpace's AS.app_prefix adds that path
+  // to an address written from the staff interface's root. postJSON and
+  // getJSON call this for every request; page navigations must call it too.
+  function appUrl(path) {
+    if (typeof AS !== 'undefined' && typeof AS.app_prefix === 'function') {
+      return AS.app_prefix(path);
+    }
+    return path;
+  }
+
   function postJSON(url, body) {
-    return fetch(url, {
+    return fetch(appUrl(url), {
       method:  'POST',
       headers: {
         'Content-Type':  'application/json',
@@ -39,7 +50,7 @@
   }
 
   function getJSON(url) {
-    return fetch(url, {
+    return fetch(appUrl(url), {
       headers: { 'Accept': 'application/json', 'X-CSRF-Token': getCsrfToken() }
     }).then(function (r) { return r.json(); });
   }
@@ -159,7 +170,7 @@
     scope:       'repo',   // 'global' or 'repo'
     consumer:    null,     // selected consumer key — sent with every rule/preview call
     previewJson: null,     // last loaded raw record JSON
-    rulesDirty:  false,    // in-flight rule modal has unsaved changes
+    rulesDirty:  false,    // rule form has unsaved changes
     extractors:  [],       // cached predefined extractors list
     modalRuleId: null,     // null = new rule
     modalOriginalField: null // Aeon field name as loaded into the edit modal
@@ -501,8 +512,8 @@
               return;
             }
             // Land back on the default consumer
-            window.location.href = '/plugins/aeon_mapping?record_type=' +
-              encodeURIComponent(pageState.recordType);
+            window.location.href = appUrl('/plugins/aeon_mapping?record_type=' +
+              encodeURIComponent(pageState.recordType));
           })
           .catch(function (err) { showPageMessage('Error: ' + err.message, 'error'); });
       });
@@ -527,9 +538,9 @@
           }
           // Reload scoped to the created/renamed consumer
           var targetKey = modalMode === 'rename' ? pageState.consumer : result.key;
-          window.location.href = '/plugins/aeon_mapping?consumer=' +
+          window.location.href = appUrl('/plugins/aeon_mapping?consumer=' +
             encodeURIComponent(targetKey) +
-            '&record_type=' + encodeURIComponent(pageState.recordType);
+            '&record_type=' + encodeURIComponent(pageState.recordType));
         })
         .catch(function (err) {
           renderRuleFormErrors(errEl, { error: 'Error: ' + err.message });
@@ -982,7 +993,6 @@
     if (jpInp) {
       jpInp.addEventListener('input', debounce(function () {
         validateAndPreviewJsonPath(jpInp);
-        triggerInFlightPreview();
       }, 300));
     }
   }
@@ -1052,7 +1062,6 @@
           dropdown.style.display = 'none';
           searchInput.setAttribute('aria-expanded', 'false');
           markDirty();
-          triggerInFlightPreview();
         });
 
         li.addEventListener('keydown', function (e) {
@@ -1541,8 +1550,12 @@
   // Persisted record URI (localStorage)
   // ---------------------------------------------------------------------------
 
+  // One remembered record per tab AND per repository (or the defaults scope).
+  // A record from one repository fails in another repository's preview, so
+  // the page must not carry the last record across repositories.
   function recordUriStorageKey(recordType) {
-    return 'aeon_mapping.last_record_uri.' + (recordType || pageState.recordType || 'unknown');
+    var scopeKey = pageState.scope === 'global' ? 'global' : ('repo_' + pageState.repoId);
+    return 'aeon_mapping.last_record_uri.' + (recordType || pageState.recordType || 'unknown') + '.' + scopeKey;
   }
 
   function readSavedRecordUri(recordType) {
@@ -1625,19 +1638,27 @@
   }
 
   function runRecordBrowserSearch(query, modal) {
+    // The proxy picks the record types for the tab. The Instance / Container
+    // tab searches archival objects, resources, and accessions.
     var recordType = pageState.recordType;
-    if (recordType === 'instance') recordType = 'archival_object';  // instances live under AOs
-    // AS's frontend search controller is at /search (not /repositories/:id/search)
-    // and returns results under data.search_data.results.
-    var url = '/search'
+    // The plugin's own search proxy, not AS's staff /search: that one covers
+    // only the repository selected in the staff interface's repository menu,
+    // which can differ from the repository chosen on this page. The repo
+    // scope searches the chosen repository. The defaults scope searches every
+    // repository, because its preview accepts a record from any of them.
+    var url = '/plugins/aeon_mapping/preview/search'
             + '?q=' + encodeURIComponent(query)
-            + '&type[]=' + encodeURIComponent(recordType)
-            + '&page=1';
+            + '&record_type=' + encodeURIComponent(recordType)
+            + (pageState.scope === 'global' ? '' : '&repo_id=' + encodeURIComponent(pageState.repoId));
     getJSON(url).then(function (data) {
-      var results = (data && data.search_data && data.search_data.results) || [];
       var resultsEl = modal.querySelector('#record-browser-results');
       var statusEl  = modal.querySelector('#record-browser-status');
       resultsEl.innerHTML = '';
+      if (data && data.error) {
+        statusEl.textContent = 'Error: ' + data.error;
+        return;
+      }
+      var results = (data && data.results) || [];
       if (!results.length) {
         statusEl.textContent = getI18n('preview_browse_modal_no_results', 'No records found. Try a different search.');
         return;
@@ -1716,50 +1737,6 @@
     });
   }
 
-  function triggerInFlightPreview() {
-    // Collect in-flight rules from the open modal (if open)
-    var modal = document.getElementById('rule-form-modal');
-    if (!modal || !modal.classList.contains('show')) return;
-
-    var form       = document.getElementById('rule-form');
-    var recordType = document.getElementById('rule-form-record-type').value;
-    var body       = buildRuleBodyFromForm(form, recordType);
-
-    // Only meaningful if we have a preview record loaded
-    if (!pageState.previewJson) return;
-
-    var recordUri = document.getElementById('preview-record-uri');
-    if (!recordUri || !recordUri.value) return;
-
-    var panel      = document.getElementById('preview-panel');
-    var repoId     = panel ? panel.getAttribute('data-repo-id') : pageState.repoId;
-    var panelScope = panel ? (panel.getAttribute('data-scope') || 'repo') : pageState.scope;
-
-    var inFlightPreviewUrl = panelScope === 'global'
-      ? '/plugins/aeon_mapping/global_preview'
-      : ('/plugins/aeon_mapping/preview?repo_id=' + repoId);
-
-    postJSON(
-      inFlightPreviewUrl,
-      {
-        consumer:       pageState.consumer,
-        record_type:    recordType,
-        record_uri:     recordUri.value.trim(),
-        in_flight_rules: [body]
-      }
-    ).then(function (data) {
-      if (data.error) return;
-      // In-flight preview: only the in-flight rule was evaluated, so the
-      // trace shows just that rule. We still want to surface the result so
-      // users see the effect of their edits immediately.
-      renderTraceTable(
-        data.rules || [],
-        data.extracted_values || {},
-        data.mapped_output || {}
-      );
-    }).catch(function () {});
-  }
-
   function showPreviewLoading(loading) {
     var loadEl  = document.getElementById('preview-loading');
     var emptyEl = document.getElementById('preview-empty-msg');
@@ -1813,11 +1790,12 @@
     renderTraceTable(
       data.rules || [],
       data.extracted_values || {},
-      data.mapped_output || {}
+      data.mapped_output || {},
+      data.instance_traces
     );
 
     // Render unused-extractors expander
-    renderUnusedExtractors(data.extracted_values || {}, data.rules || []);
+    renderUnusedExtractors(data.extracted_values || {}, data.rules || [], data.instance_traces);
 
     // Raw JSON tree
     var treeEl = document.getElementById('raw-json-tree');
@@ -1832,20 +1810,74 @@
   // Combined trace table: per-rule view of Sources → Extracted → Final Output
   // ---------------------------------------------------------------------------
 
-  function renderTraceTable(rules, extractedValues, mappedOutput) {
+  // instanceTraces is set only for the Instance / Container rules: they map
+  // each instance of the record, so the table shows the rules once per
+  // instance instead of once for the record.
+  function renderTraceTable(rules, extractedValues, mappedOutput, instanceTraces) {
     var tbody = document.getElementById('trace-table-body');
     if (!tbody) return;
     tbody.innerHTML = '';
 
-    var systemFields = ['SystemID', 'ReturnLinkURL', 'ReturnLinkSystemName', 'Site'];
+    if (Array.isArray(instanceTraces)) {
+      renderInstanceTraces(tbody, rules, instanceTraces);
+      return;
+    }
 
+    var seen = appendRuleRows(tbody, rules, extractedValues, mappedOutput);
+    appendSystemRows(tbody, seen, mappedOutput);
+  }
+
+  function noInstancesMessage() {
+    return getI18n('preview_no_instances',
+      'This record has no instances, so the Instance / Container rules have nothing to map.');
+  }
+
+  // "Instance 1 of 2: Box 1, Folder 3 (Container)". The trace table and the
+  // unused-extractors expander use the same heading for each instance.
+  function instanceHeading(trace, index, count) {
+    var kind = trace.instance_kind === 'digital_object'
+      ? getI18n('preview_instance_kind_digital_object', 'Digital Object')
+      : getI18n('preview_instance_kind_container', 'Container');
+    var heading = getI18n('preview_instance_heading', 'Instance %{number} of %{count}')
+      .replace('%{number}', index + 1)
+      .replace('%{count}', count);
+    return heading + ': ' + (trace.label ? trace.label + ' (' + kind + ')' : kind);
+  }
+
+  function renderInstanceTraces(tbody, rules, instanceTraces) {
+    if (!instanceTraces.length) {
+      var emptyRow  = document.createElement('tr');
+      var emptyCell = document.createElement('td');
+      emptyCell.colSpan = 3;
+      emptyCell.className = 'text-muted';
+      emptyCell.textContent = noInstancesMessage();
+      emptyRow.appendChild(emptyCell);
+      tbody.appendChild(emptyRow);
+      return;
+    }
+
+    instanceTraces.forEach(function (trace, index) {
+      var tr = document.createElement('tr');
+      tr.className = 'trace-row-instance';
+      var th = document.createElement('th');
+      th.colSpan = 3;
+      th.scope = 'colgroup';
+      th.textContent = instanceHeading(trace, index, instanceTraces.length);
+      tr.appendChild(th);
+      tbody.appendChild(tr);
+
+      appendRuleRows(tbody, rules, trace.extracted_values || {}, trace.mapped_output || {});
+    });
+  }
+
+  // Appends one row per rule. Returns the Aeon field names the rules address,
+  // so the caller can append system-injected fields (SystemID,
+  // ReturnLinkURL, etc.) afterward.
+  function appendRuleRows(tbody, rules, extractedValues, mappedOutput) {
     // The server sends rules in engine order (defaults block first, with an
     // override sitting in its default's slot even when its stored number
     // differs, then repository-only rules). Render as received — a
     // client-side re-sort by raw sort_order would break that arrangement.
-
-    // Track which Aeon field names are addressed by rules so we can append
-    // system-injected fields (SystemID, ReturnLinkURL, etc.) afterward.
     var seen = {};
 
     rules.forEach(function (rule) {
@@ -1928,7 +1960,13 @@
       tbody.appendChild(tr);
     });
 
-    // Append system-injected fields (SystemID etc.) as a separate group
+    return seen;
+  }
+
+  // Append system-injected fields (SystemID etc.) as a separate group
+  function appendSystemRows(tbody, seen, mappedOutput) {
+    var systemFields = ['SystemID', 'ReturnLinkURL', 'ReturnLinkSystemName', 'Site'];
+
     systemFields.forEach(function (sf) {
       if (seen[sf]) return;
       if (mappedOutput[sf] === undefined) return;
@@ -1967,10 +2005,13 @@
     return String(v);
   }
 
-  function renderUnusedExtractors(extractedValues, rules) {
-    var list = document.getElementById('unused-extractors-list');
-    if (!list) return;
-    list.innerHTML = '';
+  // instanceTraces is set only for the Instance / Container rules. Each
+  // instance has its own extractor values, so the expander shows one list per
+  // instance, under the same heading as the trace table.
+  function renderUnusedExtractors(extractedValues, rules, instanceTraces) {
+    var container = document.getElementById('unused-extractors-list');
+    if (!container) return;
+    container.innerHTML = '';
 
     // Build a set of extractor keys consumed by rules
     var used = {};
@@ -1980,6 +2021,32 @@
       });
     });
 
+    if (!Array.isArray(instanceTraces)) {
+      container.appendChild(buildUnusedExtractorList(extractedValues, used));
+      return;
+    }
+
+    if (!instanceTraces.length) {
+      var empty = document.createElement('p');
+      empty.className = 'text-muted small mb-0';
+      empty.textContent = noInstancesMessage();
+      container.appendChild(empty);
+      return;
+    }
+
+    instanceTraces.forEach(function (trace, index) {
+      var heading = document.createElement('p');
+      heading.className = 'small font-weight-bold mb-0' + (index > 0 ? ' mt-2' : '');
+      heading.textContent = instanceHeading(trace, index, instanceTraces.length);
+      container.appendChild(heading);
+      container.appendChild(buildUnusedExtractorList(trace.extracted_values, used));
+    });
+  }
+
+  // One <dl> of the extractor values that no rule uses.
+  function buildUnusedExtractorList(extractedValues, used) {
+    var list = document.createElement('dl');
+    list.className = 'mb-0';
     var keys = Object.keys(extractedValues || {});
     var any = false;
     keys.forEach(function (key) {
@@ -1999,6 +2066,7 @@
       dd.innerHTML = '<small><em>All extractors with values are used by rules.</em></small>';
       list.appendChild(dd);
     }
+    return list;
   }
 
   function renderMappedOutput(mapped) {

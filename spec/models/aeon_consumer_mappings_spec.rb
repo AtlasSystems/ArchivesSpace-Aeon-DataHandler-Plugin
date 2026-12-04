@@ -1,6 +1,6 @@
 require_relative "../spec_helper"
 
-# Per-consumer mapping sets (plan 002): consumers are independent partitions
+# Per-consumer mapping sets: consumers are independent partitions
 # of the rule structure. These specs cover engine partition isolation, the
 # consumer_id threading through the mappers, and the citation consumer's
 # seeded content.

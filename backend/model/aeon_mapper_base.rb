@@ -96,6 +96,25 @@ class AeonMapperBase
   # ship disabled by default).
   def self.extract_instances(record_json, repo_id, include_digital_objects: false,
                              consumer_id: nil, include_kinds: false)
+    # Enrich each instance and run through engine
+    enriched_instances(record_json, include_digital_objects: include_digital_objects).map do |instance, enriched|
+      result = AeonMappingEngine.build_aeon_fields(enriched, consumer_id, repo_id, "instance")
+      next nil if result.empty?
+      next result unless include_kinds
+
+      {
+        "instance_kind" => instance["digital_object"] ? "digital_object" : "container",
+        "fields"        => result
+      }
+    end.compact
+  rescue => e
+    Log.warn("AeonDataHandler: Error extracting instances: #{e.message}")
+    []
+  end
+
+  # Pairs each instance of a record with its enriched copy (location columns
+  # injected as _location) — the JSON the "instance" rules evaluate against.
+  def self.enriched_instances(record_json, include_digital_objects: false)
     instances_data = record_json["instances"] || []
     instances_data = instances_data.reject { |i| i["digital_object"] } unless include_digital_objects
     return [] if instances_data.empty?
@@ -112,21 +131,78 @@ class AeonMapperBase
 
     locations_map = batch_load_locations(location_refs)
 
-    # Enrich each instance and run through engine
-    instances_data.map do |instance|
-      enriched = enrich_instance(instance, locations_map)
-      result = AeonMappingEngine.build_aeon_fields(enriched, consumer_id, repo_id, "instance")
-      next nil if result.empty?
-      next result unless include_kinds
+    instances_data.map { |instance| [instance, enrich_instance(instance, locations_map)] }
+  end
 
+  # Staff-UI preview of the "instance" rules: one trace per instance of the
+  # record, digital-object instances included. Each trace carries what the
+  # predefined extractors read from that instance and what the given rules
+  # produce for it. Unlike extract_instances, an instance with no mapped
+  # output still gets a trace, so the preview shows why a rule came out empty.
+  def self.instance_previews(record_json, rules)
+    enriched_instances(record_json, include_digital_objects: true).map do |instance, enriched|
+      extracted_values = AeonPredefinedExtractors.extract_all("instance", enriched)
       {
-        "instance_kind" => instance["digital_object"] ? "digital_object" : "container",
-        "fields"        => result
+        "instance_kind"    => instance["digital_object"] ? "digital_object" : "container",
+        "label"            => instance_preview_label(extracted_values),
+        "extracted_values" => extracted_values,
+        "mapped_output"    => AeonMappingEngine.evaluate_rules(rules, enriched, "instance")
       }
-    end.compact
-  rescue => e
-    Log.warn("AeonDataHandler: Error extracting instances: #{e.message}")
-    []
+    end
+  end
+
+  # A short name for one instance in the preview, for example "Box 1, Folder 3"
+  # or a digital object's title. nil when the instance has neither.
+  def self.instance_preview_label(extracted_values)
+    container = extracted_values.values_at("top_container_label", "sub_container_label").compact.join(", ")
+    return container unless container.empty?
+
+    extracted_values["digital_object_title"]
+  end
+
+  # The record types whose instances the "instance" rules preview against.
+  INSTANCE_PREVIEW_RECORD_TYPES = %w[archival_object resource accession].freeze
+
+  # The record type a rule tab's preview loads for a URI of uri_type, or nil
+  # when that tab cannot preview the record. Every tab previews its own record
+  # type. The "instance" rules have no record of their own: they preview
+  # against the instances of an archival object, a resource, or an accession.
+  def self.preview_load_type(record_type, uri_type)
+    accepted = record_type == "instance" ? INSTANCE_PREVIEW_RECORD_TYPES : [record_type]
+    accepted.include?(uri_type) ? uri_type : nil
+  end
+
+  # The message the preview shows when preview_load_type returns nil: which
+  # kind of record URI the rule tab needs.
+  def self.preview_load_type_error(record_type)
+    if record_type == "instance"
+      return "To preview Instance / Container rules, enter the URI of an archival object, " \
+             "a resource, or an accession."
+    end
+
+    label   = record_type.tr("_", " ")
+    article = label.start_with?("a") ? "an" : "a"
+    "To preview these rules, enter the URI of #{article} #{label}."
+  end
+
+  # Parses a record URI such as /repositories/2/archival_objects/5 into
+  # { repo_id: 2, record_type: "archival_object", id: 5 }. record_type is nil
+  # when the URI names something that is not a mappable record (a top
+  # container, for example). Returns nil when the text is not a record URI.
+  def self.parse_record_uri(record_uri)
+    match = record_uri.to_s.match(%r{\A/repositories/(\d+)/([a-z_]+)/(\d+)\z})
+    return nil unless match
+
+    type = match[2].chomp("s")
+    type = nil unless AeonFieldMapping::VALID_RECORD_TYPES.include?(type) && type != "instance"
+    { repo_id: match[1].to_i, record_type: type, id: match[3].to_i }
+  end
+
+  # The record type a record URI addresses, for example "archival_object" for
+  # /repositories/2/archival_objects/5. nil when the URI is not a record URI.
+  def self.record_type_for_uri(record_uri)
+    parsed = parse_record_uri(record_uri)
+    parsed && parsed[:record_type]
   end
 
   def self.enrich_instance(instance, locations_map)
