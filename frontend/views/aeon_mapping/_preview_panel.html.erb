@@ -122,9 +122,10 @@
           <%# Unused extractors — small expandable area %>
           <details class="aeon-unused-extractors mt-2">
             <summary class="small text-muted"><%= t('plugins.aeon_mapping.preview.unused_extractors_summary') %></summary>
-            <dl id="unused-extractors-list" class="aeon-extracted-values mt-2">
-              <%# Populated by JS — predefined extractors with values that no current rule consumes %>
-            </dl>
+            <div id="unused-extractors-list" class="aeon-extracted-values mt-2">
+              <%# Populated by JS — predefined extractors with values that no current rule consumes.
+                  One list for the record, or one list per instance on the Instance / Container tab. %>
+            </div>
           </details>
         </div>
 

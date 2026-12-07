@@ -918,6 +918,15 @@ module AeonPredefinedExtractors
     end.compact
   end
 
+  # Every extractor for record_type that reads a value from json, as
+  # {key => value}. Extractors that read nothing are left out.
+  def self.extract_all(record_type, json)
+    available(record_type: record_type).each_with_object({}) do |ext, values|
+      value = extract(ext[:key], json)
+      values[ext[:key]] = value unless value.nil?
+    end
+  end
+
   def self.valid_name?(name)
     REGISTRY.key?(name.to_s)
   end

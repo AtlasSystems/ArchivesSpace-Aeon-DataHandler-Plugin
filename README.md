@@ -12,7 +12,7 @@ Historically, ArchivesSpace-to-Aeon field mapping has been maintained in multipl
 
 Each consumer kept its own copy of "what does ArchivesSpace call this Aeon field?", which drifts as ArchivesSpace evolves and as repositories add local conventions. This plugin consolidates all of that into one configurable source of truth: any Aeon consumer can call these endpoints and get back data already labelled with the correct Aeon field names for that repository.
 
-A second, equally important goal is to take field mapping out of the developer's hands. In the original design, changing a mapping meant editing a YAML/AppConfig file in the codebase, deploying ArchivesSpace, and restarting. The current design moves all of that to a point-and-click staff UI inside ArchivesSpace — changes take effect immediately, can be previewed against real records before saving, and can be scoped globally or per repository.
+A second, equally important goal is to take field mapping out of the developer's hands. Administrators change mappings in a point-and-click staff UI inside ArchivesSpace, with no code change, deployment, or restart. Changes take effect immediately, can be previewed against real records, and can be scoped globally or per repository.
 
 ## What It Does
 
@@ -248,7 +248,7 @@ The plugin requires the `jsonpath` Ruby gem at runtime. It is vendored under `ve
 ### Recommended: install from a release zip
 
 1. Download `aeon_data_handler-<version>.zip` from the
-   [Releases page](https://github.com/AtlasSystems/ArchivesSpaceDataHandlerPlugin/releases).
+   [Releases page](https://github.com/AtlasSystems/ArchivesSpace-Aeon-DataHandler-Plugin/releases).
    The zip is pre-built for production: runtime gems are vendored and all
    dev-only files (`Gemfile`, `spec/`, etc.) are already stripped.
 
@@ -264,7 +264,7 @@ Then continue with step 3 below.
 
 1. Vendor the runtime gem dependencies (run once on the source tree):
    ```
-   cd ArchivesSpaceDataHandler
+   cd ArchivesSpace-Aeon-DataHandler-Plugin
    bundle install --path vendor/bundle --without test
    ```
    The `--without test` flag skips rspec and rubocop — those are dev-only.
@@ -276,7 +276,7 @@ Then continue with step 3 below.
    (~> 3.0)` means these files were left in). Also strip dev-only and
    documentation files that have no runtime role inside AS:
    ```
-   cp -r ArchivesSpaceDataHandler /path/to/archivesspace/plugins/aeon_data_handler
+   cp -r ArchivesSpace-Aeon-DataHandler-Plugin /path/to/archivesspace/plugins/aeon_data_handler
    cd /path/to/archivesspace/plugins/aeon_data_handler
    rm -rf Gemfile Gemfile.lock .bundle spec .git .github scripts \
           Legacy docs README.md .rubocop.yml *.pdf
@@ -294,13 +294,41 @@ Then continue with step 3 below.
    two shipped consumers, and seeds their default rules from
    `config/aeon_default_mappings.yml`):
    ```
-   /path/to/archivesspace/launcher/scripts/setup-database.sh
+   /path/to/archivesspace/scripts/setup-database.sh
    ```
+   On Windows, run `scripts\setup-database.bat` instead.
 
 5. Start (or restart) ArchivesSpace. The plugin will:
    - Auto-load model files including the JSONPath-backed mapping engine.
    - Mount the staff-UI routes under `/plugins/aeon_mapping`.
    - Serve the seven REST endpoints listed under [What It Does](#what-it-does).
+
+### Upgrading to a new release
+
+Use these steps to install a new release over an earlier release. Your mapping rules, your applications, and your `config.rb` settings stay as they are. The plugin keeps the rules and applications in the database, not in the plugin folder.
+
+1. Stop ArchivesSpace.
+
+2. Delete the old plugin folder:
+   ```
+   rm -rf /path/to/archivesspace/plugins/aeon_data_handler
+   ```
+   Always replace the folder whole. Do not unzip a new release over the old folder. If you do, files that the new release removed stay behind, and ArchivesSpace still loads them.
+
+3. Download `aeon_data_handler-<version>.zip` from the
+   [Releases page](https://github.com/AtlasSystems/ArchivesSpace-Aeon-DataHandler-Plugin/releases)
+   and unzip it into the `plugins/` directory:
+   ```
+   unzip aeon_data_handler-<version>.zip -d /path/to/archivesspace/plugins/
+   ```
+
+4. Run the database setup script:
+   ```
+   /path/to/archivesspace/scripts/setup-database.sh
+   ```
+   On Windows, run `scripts\setup-database.bat` instead. The script applies only the migrations that have not run yet. If a release has no new migrations, the script changes nothing. Run it for every upgrade, so you never need to know which releases add a migration. A restart alone does not run plugin migrations.
+
+5. Start ArchivesSpace.
 
 ## Using the Staff UI
 
@@ -315,7 +343,7 @@ A first-time walkthrough:
 5. **Edit a rule** to change the transformation type or the sources. The form adapts to the transformation type — picking `concat` reveals the delimiter input, picking `template` reveals the template input, and so on. Editing a default while viewing a repository automatically creates a per-repository override, and in that view the target Aeon field is locked. Changing a rule's target works only under All repositories (default). To retarget a field for one repository only: add a new rule with the new Aeon field there, then switch the default rule off in that repository's view — the switch-off is itself a repository override, so other repositories keep the default.
 6. **Add a new rule** to map a field that doesn't exist in the defaults.
 7. **Drag rules** to reorder them (keyboard equivalents are exposed for accessibility). In a repository view, the rows that come from the application defaults keep the defaults' order — change that order under All repositories (default) — and the repository's own rules sit below them, re-orderable among themselves.
-8. **Live Preview** — the panel below the rules table. Type or browse to any ArchivesSpace record URI and click Load. The Mapping Trace tab shows, rule by rule, which source produced which value and the final mapped output. The Raw Record JSON tab shows the resolved ArchivesSpace JSON with click-to-copy JSONPath for any value — useful when you want to write a custom JSONPath source. It's the quickest diagnostic: when a field doesn't arrive in Aeon, check here first whether the plugin sends it.
+8. **Live Preview** — the panel below the rules table. Type or browse to any ArchivesSpace record URI and click Load. A repository's preview takes records from that repository only, and Browse searches that repository. The defaults scope takes a record from any repository. The Mapping Trace tab shows, rule by rule, which source produced which value and the final mapped output. The Raw Record JSON tab shows the resolved ArchivesSpace JSON with click-to-copy JSONPath for any value — useful when you want to write a custom JSONPath source. It's the quickest diagnostic: when a field doesn't arrive in Aeon, check here first whether the plugin sends it. On the **Instance / Container** tab, load an archival object, a resource, or an accession: the Mapping Trace then shows the rules once for each of the record's instances (containers and digital objects), because those rules map each instance separately.
 9. **Export / Import** the current scope's rules as a JSON file. Export/import is scoped to one record type at a time so there are no surprise wholesale overwrites. Two use cases: copying rules into a new application as a starting point (export from one application, import into another), and moving rules between servers (ids never travel, so the files are portable).
 10. **Reset to default** on a per-repository rule removes the override and reverts that field to the application default.
 
@@ -594,8 +622,8 @@ Releases are built and published by CI (`.github/workflows/release.yml`) when a 
 1. Update `version` in `plugin_info.txt` and commit.
 2. Tag and push:
    ```
-   git tag v1.1.0
-   git push origin v1.1.0
+   git tag v2.1.1
+   git push origin v2.1.1
    ```
 3. The workflow runs the test suite and lint, builds the zip with `scripts/build_release.sh`, verifies no dev files leaked into it, and attaches `aeon_data_handler-<version>.zip` to a GitHub Release with auto-generated notes.
 
