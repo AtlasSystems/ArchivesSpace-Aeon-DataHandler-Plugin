@@ -185,7 +185,6 @@ en:
         loading: Loading preview...
         updated: Preview updated.
         truncated_notice: "Raw JSON truncated (record > 100 KB). Mapping still uses full data."
-        empty_output: "(no values mapped)"
         empty_value: "(empty)"
         no_match_value: "(no match)"
         jsonpath_copied: JSONPath copied to clipboard.
@@ -263,7 +262,6 @@ en:
         preview_instance_heading: "Instance %{number} of %{count}"
         preview_instance_kind_container: "Container"
         preview_instance_kind_digital_object: "Digital Object"
-        empty_output: "(no values mapped)"
         copy_path: "Copy JSONPath"
         jsonpath_copied: "JSONPath copied to clipboard."
         preview_jsonpath_copy_failed_html: "Could not copy automatically. Path: "

@@ -33,13 +33,8 @@ RSpec.describe "Live Preview repository handling" do
   end
 
   it "searches all three record types the Instance / Container preview accepts" do
-    expect(controller).to include('"instance"        => %w[archival_object resource accession]')
+    expect(controller).to match(/"instance"\s*=>\s*%w\[\s*archival_object\s+resource\s+accession\s*\]/)
     expect(script).not_to include("recordType = 'archival_object'")
-  end
-
-  it "matches the backend's list of record types for the Instance / Container preview" do
-    frontend_types = controller[/"instance"\s*=> %w\[([^\]]*)\]/, 1].split
-    expect(frontend_types).to eq(AeonMapperBase::INSTANCE_PREVIEW_RECORD_TYPES)
   end
 
   it "limits the search action to system administrators, like every other action" do

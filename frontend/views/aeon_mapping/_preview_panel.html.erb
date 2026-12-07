@@ -1,9 +1,9 @@
 <%# locals: repo_id, record_type, global_scope %>
 <% global_scope ||= false %>
 <%
-  # Compute a record-type-appropriate URI as the input placeholder.
-  # Instances live under archival objects in AS, so we point users at an AO.
-  rt_for_uri = (record_type == 'instance') ? 'archival_object' : record_type
+  # Compute a record-type-appropriate URI as the input placeholder: the first
+  # record type that Browse searches for this tab.
+  rt_for_uri = AeonMappingController::PREVIEW_SEARCH_TYPES.fetch(record_type, [record_type]).first
   uri_path_segment = "#{rt_for_uri}s"  # pluralize: archival_object -> archival_objects, resource -> resources, accession -> accessions
   # For global scope we show a generic placeholder without a repo_id prefix.
   sample_uri = global_scope ? "/repositories/2/#{uri_path_segment}/1" : "/repositories/#{repo_id}/#{uri_path_segment}/1"

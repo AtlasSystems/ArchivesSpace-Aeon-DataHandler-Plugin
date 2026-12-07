@@ -381,18 +381,6 @@ class ArchivesSpaceService < Sinatra::Base
 
     materialized_rules = AeonMappingEngine.rules_for(consumer_id, repo_id, record_type.to_s)
 
-    # The "instance" rules run once per instance of the record, not against
-    # the record itself, so their preview is one trace per instance, each with
-    # its own extracted values and output.
-    instance_preview = record_type.to_s == "instance"
-    extracted_values, mapped_output =
-      if instance_preview
-        [{}, {}]
-      else
-        [AeonPredefinedExtractors.extract_all(record_type.to_s, json),
-         AeonMappingEngine.evaluate_rules(materialized_rules, json, record_type.to_s)]
-      end
-
     rules_for_trace = materialized_rules.map do |r|
       {
         "aeon_field_name"     => r[:aeon_field_name],
@@ -410,20 +398,12 @@ class ArchivesSpaceService < Sinatra::Base
       }
     end
 
-    response = {
-      "raw_json"         => raw_output,
-      "truncated"        => truncated,
-      "extracted_values" => extracted_values,
-      "mapped_output"    => mapped_output,
-      "rules"            => rules_for_trace
+    {
+      "raw_json"  => raw_output,
+      "truncated" => truncated,
+      "rules"     => rules_for_trace,
+      "traces"    => AeonMapperBase.preview_traces(record_type.to_s, json, materialized_rules)
     }
-    # instance_previews goes through the same enrichment as the customer
-    # endpoints (location columns, digital-object instances), so the traces
-    # match what the endpoints send.
-    if instance_preview
-      response["instance_traces"] = AeonMapperBase.instance_previews(json, materialized_rules)
-    end
-    response
   end
 
   # Export rules for a consumer + scope. consumer is an AeonConsumer row —
