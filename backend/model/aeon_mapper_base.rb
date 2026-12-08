@@ -151,6 +151,19 @@ class AeonMapperBase
     end
   end
 
+  # The staff-UI preview traces for one record. The "instance" rules run once
+  # per instance of the record, so they get one trace per instance (see
+  # instance_previews). Every other record type gets one trace for the record
+  # itself, without an instance_kind or a label.
+  def self.preview_traces(record_type, record_json, rules)
+    return instance_previews(record_json, rules) if record_type == "instance"
+
+    [{
+      "extracted_values" => AeonPredefinedExtractors.extract_all(record_type, record_json),
+      "mapped_output"    => AeonMappingEngine.evaluate_rules(rules, record_json, record_type)
+    }]
+  end
+
   # A short name for one instance in the preview, for example "Box 1, Folder 3"
   # or a digital object's title. nil when the instance has neither.
   def self.instance_preview_label(extracted_values)
@@ -161,6 +174,8 @@ class AeonMapperBase
   end
 
   # The record types whose instances the "instance" rules preview against.
+  # The staff interface's Browse search keeps the same list in
+  # AeonMappingController::PREVIEW_SEARCH_TYPES. Change both lists together.
   INSTANCE_PREVIEW_RECORD_TYPES = %w[archival_object resource accession].freeze
 
   # The record type a rule tab's preview loads for a URI of uri_type, or nil
@@ -196,13 +211,6 @@ class AeonMapperBase
     type = match[2].chomp("s")
     type = nil unless AeonFieldMapping::VALID_RECORD_TYPES.include?(type) && type != "instance"
     { repo_id: match[1].to_i, record_type: type, id: match[3].to_i }
-  end
-
-  # The record type a record URI addresses, for example "archival_object" for
-  # /repositories/2/archival_objects/5. nil when the URI is not a record URI.
-  def self.record_type_for_uri(record_uri)
-    parsed = parse_record_uri(record_uri)
-    parsed && parsed[:record_type]
   end
 
   def self.enrich_instance(instance, locations_map)

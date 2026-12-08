@@ -125,20 +125,17 @@
   outline-offset: 1px;
 }
 
-/* Mapped output list (legacy — kept for safety) */
-.aeon-mapped-output,
+/* Unused-extractor lists */
 .aeon-extracted-values {
   font-size: 0.8rem;
 }
 
-.aeon-mapped-output dt,
 .aeon-extracted-values dt {
   font-weight: 600;
   color: #333;
   margin-top: 0.5rem;
 }
 
-.aeon-mapped-output dd,
 .aeon-extracted-values dd {
   color: #555;
   margin-bottom: 0.25rem;
@@ -269,10 +266,6 @@
 .trace-row-disabled td {
   opacity: 0.55;
   background: repeating-linear-gradient(45deg, rgba(0,0,0,0.02), rgba(0,0,0,0.02) 4px, transparent 4px, transparent 8px);
-}
-
-.trace-row-system td {
-  background: #fafbfc;
 }
 
 /* Heading row above each instance's rules on the Instance / Container tab */

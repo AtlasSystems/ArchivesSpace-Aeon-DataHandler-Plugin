@@ -225,7 +225,7 @@ class AeonMappingController < ApplicationController
       # is already a JSON string from the backend; pass it through as-is using
       # render plain: with the JSON content_type. (render json: would double-
       # encode the body string, leaving the client with a JSON-encoded string
-      # rather than the {raw_json, extracted_values, mapped_output, rules} object.)
+      # rather than the {raw_json, truncated, rules, traces} object.)
       response = JSONModel::HTTP.post_json(
         URI("#{JSONModel::HTTP.backend_url}/repositories/#{repo_id}/aeon/mapping_preview"),
         body.to_json
@@ -247,7 +247,9 @@ class AeonMappingController < ApplicationController
   # ---------------------------------------------------------------------------
   # The record types Browse searches for each rule tab. The Instance / Container
   # tab previews the instances of an archival object, a resource, or an
-  # accession (the backend's AeonMapperBase::INSTANCE_PREVIEW_RECORD_TYPES).
+  # accession. The backend keeps the same list in
+  # AeonMapperBase::INSTANCE_PREVIEW_RECORD_TYPES. Change both lists together.
+  # The Live Preview's sample URI uses the first type in each list.
   PREVIEW_SEARCH_TYPES = {
     "archival_object" => %w[archival_object],
     "resource"        => %w[resource],

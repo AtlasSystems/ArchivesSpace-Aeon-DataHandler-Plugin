@@ -101,6 +101,26 @@ RSpec.describe "Instance / Container rule preview" do
     end
   end
 
+  describe "AeonMapperBase.preview_traces" do
+    let(:title_rule) do
+      [{ aeon_field_name: "ItemTitle", transformation_type: "simple", options: {}, enabled: true,
+         sort_order: 0, sources: [{ source_type: "predefined", source_value: "title" }] }]
+    end
+
+    it "returns one trace for a record, without an instance heading" do
+      traces = AeonMapperBase.preview_traces("archival_object", record_json.merge("title" => "Letters"), title_rule)
+      expect(traces.length).to eq(1)
+      expect(traces.first.keys).to match_array(%w[extracted_values mapped_output])
+      expect(traces.first["extracted_values"]).to include("title" => "Letters")
+      expect(traces.first["mapped_output"]).to include("ItemTitle" => "Letters")
+    end
+
+    it "returns one trace per instance for the Instance / Container rules" do
+      expect(AeonMapperBase.preview_traces("instance", record_json, saved_rules))
+        .to eq(AeonMapperBase.instance_previews(record_json, saved_rules))
+    end
+  end
+
   describe "AeonMapperBase.preview_load_type" do
     it "loads the tab's own record type" do
       %w[archival_object resource accession digital_object].each do |type|
@@ -148,8 +168,20 @@ RSpec.describe "Instance / Container rule preview" do
         .to eq(repo_id: 12, record_type: "archival_object", id: 5)
     end
 
+    it "reads each mappable record type" do
+      {
+        "/repositories/2/resources/7"       => "resource",
+        "/repositories/2/accessions/3"      => "accession",
+        "/repositories/2/digital_objects/9" => "digital_object"
+      }.each do |uri, record_type|
+        expect(AeonMapperBase.parse_record_uri(uri)[:record_type]).to eq(record_type)
+      end
+    end
+
     it "keeps the repository and id of a URI that names no mappable record type" do
       expect(AeonMapperBase.parse_record_uri("/repositories/2/top_containers/1"))
+        .to eq(repo_id: 2, record_type: nil, id: 1)
+      expect(AeonMapperBase.parse_record_uri("/repositories/2/instances/1"))
         .to eq(repo_id: 2, record_type: nil, id: 1)
     end
 
@@ -166,22 +198,6 @@ RSpec.describe "Instance / Container rule preview" do
       values = AeonPredefinedExtractors.extract_all("instance", enriched)
       expect(values).to include("top_container_label" => "Box 1", "top_container_barcode" => "BC0001")
       expect(values).not_to have_key("digital_object_title")
-    end
-  end
-
-  describe "AeonMapperBase.record_type_for_uri" do
-    it "reads the record type from a record URI" do
-      expect(AeonMapperBase.record_type_for_uri("/repositories/2/archival_objects/5")).to eq("archival_object")
-      expect(AeonMapperBase.record_type_for_uri("/repositories/2/resources/7")).to eq("resource")
-      expect(AeonMapperBase.record_type_for_uri("/repositories/12/accessions/3")).to eq("accession")
-      expect(AeonMapperBase.record_type_for_uri("/repositories/2/digital_objects/9")).to eq("digital_object")
-    end
-
-    it "returns nil for anything that is not a mappable record URI" do
-      ["", nil, "/repositories/2/top_containers/1", "/repositories/2/instances/1",
-       "/repositories/2/archival_objects/5/edit", "/agents/people/1"].each do |uri|
-        expect(AeonMapperBase.record_type_for_uri(uri)).to be_nil, "expected nil for #{uri.inspect}"
-      end
     end
   end
 end

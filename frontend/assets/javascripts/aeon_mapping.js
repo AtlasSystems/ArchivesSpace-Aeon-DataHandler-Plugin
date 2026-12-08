@@ -1727,9 +1727,6 @@
         return;
       }
       pageState.previewJson = data.raw_json;
-      pageState.previewRules = data.rules || [];
-      pageState.previewExtracted = data.extracted_values || {};
-      pageState.previewMapped = data.mapped_output || {};
       renderPreview(data);
     }).catch(function (err) {
       showPreviewLoading(false);
@@ -1787,15 +1784,10 @@
     if (tabsWrap) tabsWrap.classList.remove('d-none');
 
     // Render the trace table (combined sources/extracted/final)
-    renderTraceTable(
-      data.rules || [],
-      data.extracted_values || {},
-      data.mapped_output || {},
-      data.instance_traces
-    );
+    renderTraceTable(data.rules || [], data.traces || []);
 
     // Render unused-extractors expander
-    renderUnusedExtractors(data.extracted_values || {}, data.rules || [], data.instance_traces);
+    renderUnusedExtractors(data.rules || [], data.traces || []);
 
     // Raw JSON tree
     var treeEl = document.getElementById('raw-json-tree');
@@ -1810,21 +1802,40 @@
   // Combined trace table: per-rule view of Sources → Extracted → Final Output
   // ---------------------------------------------------------------------------
 
-  // instanceTraces is set only for the Instance / Container rules: they map
-  // each instance of the record, so the table shows the rules once per
-  // instance instead of once for the record.
-  function renderTraceTable(rules, extractedValues, mappedOutput, instanceTraces) {
+  // The server sends one trace for the record. For the Instance / Container
+  // rules it sends one trace per instance, each with an instance_kind, so the
+  // table shows the rules once per instance under a heading. Only the
+  // Instance / Container rules can have no traces: the record has no instances.
+  function renderTraceTable(rules, traces) {
     var tbody = document.getElementById('trace-table-body');
     if (!tbody) return;
     tbody.innerHTML = '';
 
-    if (Array.isArray(instanceTraces)) {
-      renderInstanceTraces(tbody, rules, instanceTraces);
+    if (!traces.length) {
+      var emptyRow  = document.createElement('tr');
+      var emptyCell = document.createElement('td');
+      emptyCell.colSpan = 3;
+      emptyCell.className = 'text-muted';
+      emptyCell.textContent = noInstancesMessage();
+      emptyRow.appendChild(emptyCell);
+      tbody.appendChild(emptyRow);
       return;
     }
 
-    var seen = appendRuleRows(tbody, rules, extractedValues, mappedOutput);
-    appendSystemRows(tbody, seen, mappedOutput);
+    traces.forEach(function (trace, index) {
+      if (trace.instance_kind) {
+        var tr = document.createElement('tr');
+        tr.className = 'trace-row-instance';
+        var th = document.createElement('th');
+        th.colSpan = 3;
+        th.scope = 'colgroup';
+        th.textContent = instanceHeading(trace, index, traces.length);
+        tr.appendChild(th);
+        tbody.appendChild(tr);
+      }
+
+      appendRuleRows(tbody, rules, trace.extracted_values, trace.mapped_output);
+    });
   }
 
   function noInstancesMessage() {
@@ -1844,44 +1855,15 @@
     return heading + ': ' + (trace.label ? trace.label + ' (' + kind + ')' : kind);
   }
 
-  function renderInstanceTraces(tbody, rules, instanceTraces) {
-    if (!instanceTraces.length) {
-      var emptyRow  = document.createElement('tr');
-      var emptyCell = document.createElement('td');
-      emptyCell.colSpan = 3;
-      emptyCell.className = 'text-muted';
-      emptyCell.textContent = noInstancesMessage();
-      emptyRow.appendChild(emptyCell);
-      tbody.appendChild(emptyRow);
-      return;
-    }
-
-    instanceTraces.forEach(function (trace, index) {
-      var tr = document.createElement('tr');
-      tr.className = 'trace-row-instance';
-      var th = document.createElement('th');
-      th.colSpan = 3;
-      th.scope = 'colgroup';
-      th.textContent = instanceHeading(trace, index, instanceTraces.length);
-      tr.appendChild(th);
-      tbody.appendChild(tr);
-
-      appendRuleRows(tbody, rules, trace.extracted_values || {}, trace.mapped_output || {});
-    });
-  }
-
-  // Appends one row per rule. Returns the Aeon field names the rules address,
-  // so the caller can append system-injected fields (SystemID,
-  // ReturnLinkURL, etc.) afterward.
+  // Appends one row per rule. The preview shows only rule output: the plugin
+  // adds the system fields (SystemID, ReturnLinkURL and so on) in a later
+  // step that the preview does not run.
   function appendRuleRows(tbody, rules, extractedValues, mappedOutput) {
     // The server sends rules in engine order (defaults block first, with an
     // override sitting in its default's slot even when its stored number
     // differs, then repository-only rules). Render as received — a
     // client-side re-sort by raw sort_order would break that arrangement.
-    var seen = {};
-
     rules.forEach(function (rule) {
-      seen[rule.aeon_field_name] = true;
       var tr  = document.createElement('tr');
       tr.className = 'trace-row' + (rule.enabled === false ? ' trace-row-disabled' : '');
 
@@ -1959,41 +1941,6 @@
 
       tbody.appendChild(tr);
     });
-
-    return seen;
-  }
-
-  // Append system-injected fields (SystemID etc.) as a separate group
-  function appendSystemRows(tbody, seen, mappedOutput) {
-    var systemFields = ['SystemID', 'ReturnLinkURL', 'ReturnLinkSystemName', 'Site'];
-
-    systemFields.forEach(function (sf) {
-      if (seen[sf]) return;
-      if (mappedOutput[sf] === undefined) return;
-      var tr = document.createElement('tr');
-      tr.className = 'trace-row trace-row-system';
-
-      var tdField = document.createElement('td');
-      tdField.className = 'trace-aeon-field font-weight-bold';
-      tdField.textContent = sf;
-      var badge = document.createElement('span');
-      badge.className = 'badge badge-light ml-1';
-      badge.textContent = 'system';
-      tdField.appendChild(badge);
-      tr.appendChild(tdField);
-
-      var tdSources = document.createElement('td');
-      tdSources.className = 'trace-sources text-muted';
-      tdSources.innerHTML = '<small><em>Injected by plugin (not configurable)</em></small>';
-      tr.appendChild(tdSources);
-
-      var tdFinal = document.createElement('td');
-      tdFinal.className = 'trace-final';
-      tdFinal.textContent = formatTraceValue(mappedOutput[sf]);
-      tr.appendChild(tdFinal);
-
-      tbody.appendChild(tr);
-    });
   }
 
   function formatTraceValue(v) {
@@ -2005,28 +1952,22 @@
     return String(v);
   }
 
-  // instanceTraces is set only for the Instance / Container rules. Each
-  // instance has its own extractor values, so the expander shows one list per
-  // instance, under the same heading as the trace table.
-  function renderUnusedExtractors(extractedValues, rules, instanceTraces) {
+  // One list per trace. Each instance has its own extractor values, so on the
+  // Instance / Container tab the lists sit under the trace table's headings.
+  function renderUnusedExtractors(rules, traces) {
     var container = document.getElementById('unused-extractors-list');
     if (!container) return;
     container.innerHTML = '';
 
     // Build a set of extractor keys consumed by rules
     var used = {};
-    (rules || []).forEach(function (r) {
+    rules.forEach(function (r) {
       (r.sources || []).forEach(function (s) {
         if (s.source_type === 'predefined') used[s.source_value] = true;
       });
     });
 
-    if (!Array.isArray(instanceTraces)) {
-      container.appendChild(buildUnusedExtractorList(extractedValues, used));
-      return;
-    }
-
-    if (!instanceTraces.length) {
+    if (!traces.length) {
       var empty = document.createElement('p');
       empty.className = 'text-muted small mb-0';
       empty.textContent = noInstancesMessage();
@@ -2034,11 +1975,13 @@
       return;
     }
 
-    instanceTraces.forEach(function (trace, index) {
-      var heading = document.createElement('p');
-      heading.className = 'small font-weight-bold mb-0' + (index > 0 ? ' mt-2' : '');
-      heading.textContent = instanceHeading(trace, index, instanceTraces.length);
-      container.appendChild(heading);
+    traces.forEach(function (trace, index) {
+      if (trace.instance_kind) {
+        var heading = document.createElement('p');
+        heading.className = 'small font-weight-bold mb-0' + (index > 0 ? ' mt-2' : '');
+        heading.textContent = instanceHeading(trace, index, traces.length);
+        container.appendChild(heading);
+      }
       container.appendChild(buildUnusedExtractorList(trace.extracted_values, used));
     });
   }
@@ -2067,28 +2010,6 @@
       list.appendChild(dd);
     }
     return list;
-  }
-
-  function renderMappedOutput(mapped) {
-    var listEl = document.getElementById('mapped-output-list');
-    var col    = document.getElementById('preview-mapped-output-col');
-    if (!listEl || !col) return;
-    col.classList.remove('d-none');
-
-    listEl.innerHTML = '';
-    var keys = Object.keys(mapped);
-    if (keys.length === 0) {
-      listEl.innerHTML = '<dd class="text-muted">' + getI18n('empty_output', '(no values mapped)') + '</dd>';
-      return;
-    }
-    keys.forEach(function (key) {
-      var dt = document.createElement('dt');
-      dt.textContent = key;
-      var dd = document.createElement('dd');
-      dd.textContent = String(mapped[key]);
-      listEl.appendChild(dt);
-      listEl.appendChild(dd);
-    });
   }
 
   // ---------------------------------------------------------------------------

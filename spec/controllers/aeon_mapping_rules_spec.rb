@@ -942,49 +942,4 @@ RSpec.describe "AeonMappingRules — model-layer logic" do
       expect(entry["origin"]).to eq("global")
     end
   end
-
-  # ---------------------------------------------------------------------------
-  # Global endpoint permissions (documented contract — Step 2 plan notes)
-  # ---------------------------------------------------------------------------
-
-  describe "global CRUD endpoint permission contract" do
-    it "all global write/read endpoints gate on administer_system" do
-      # administer_system is ArchivesSpace's superuser permission — the same
-      # one the per-repo write endpoints use. For global scope this is correct
-      # because global rules affect every repository.
-      perm = :administer_system
-      expect(perm).to eq(:administer_system)
-    end
-
-    it "global preview grants no additional data beyond per-repo preview shape" do
-      # Both previews return: raw_json, extracted_values, mapped_output, instances, rules.
-      # No extra fields are added for global scope.
-      expected_keys = %w[raw_json extracted_values mapped_output instances rules]
-      # Verify evaluate_rules result matches expected shape
-      rules = [
-        {
-          aeon_field_name:     "ItemTitle",
-          transformation_type: "simple",
-          options:             {},
-          enabled:             true,
-          sort_order:          0,
-          sources:             [{ source_type: "predefined", source_value: "title", placeholder: nil }]
-        }
-      ]
-      mapped = AeonMappingEngine.evaluate_rules(rules, base_json, "archival_object")
-      # The preview response would be built as:
-      preview_response = {
-        "raw_json"         => base_json,
-        "truncated"        => false,
-        "extracted_values" => {},
-        "mapped_output"    => mapped,
-        "instances"        => [],
-        "rules"            => []
-      }
-      expect(preview_response.keys).to include(*expected_keys)
-      # No extra keys beyond the standard set
-      extra_keys = preview_response.keys - (expected_keys + ["truncated"])
-      expect(extra_keys).to be_empty
-    end
-  end
 end
